@@ -14,7 +14,7 @@ from urllib3.exceptions import LocationParseError
 from validators.url import url as urlValidator 
 
 
-class Crawler(object):
+class Crawler:
 
     def __init__(self):
         """
@@ -34,7 +34,7 @@ class Crawler(object):
             Initializes the exception with the user defined reason
             :param event: the event happening in the lifecycle of the program
             """
-            Exception.__init__(self)
+            super().__init__()
             self.reason = event
 
     def _signal_sigint_handler(self, sig, frame):

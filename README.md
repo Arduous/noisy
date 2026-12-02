@@ -1,7 +1,5 @@
 
 # Noisy
-[![CircleCI](https://circleci.com/gh/1tayH/noisy/tree/master.svg?style=shield)](https://circleci.com/gh/Arduous/noisy/tree/master)
-
 
 A Python script that generates random HTTP/DNS traffic noise in the background while you go about your regular web browsing, to make your web traffic data less valuable for selling and for extra obscurity.
 
@@ -13,15 +11,12 @@ Two approaches are proposed: running noisy.py directly or running it within a co
 
 ### Dependencies
 
-Install `requests` and `validators` if you do not have them already installed, using `pip`:
+Python **3.11+** is required (`validators` 0.36 dropped older runtimes).
+
+Install pinned dependencies from `requirements.txt`:
 
 ```
-pip3 install requests validators
-```
-
-It is likely that the above command should be run with elevated privilegies.
-```
-sudo pip3 install requests validators
+pip3 install -r requirements.txt
 ```
 
 ### Usage
