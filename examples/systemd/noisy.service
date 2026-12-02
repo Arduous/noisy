@@ -11,6 +11,9 @@ WorkingDirectory=/opt/noisy
 ExecStart=/opt/noisy/.venv/bin/python /opt/noisy/noisy.py --config /opt/noisy/config.json
 Restart=on-failure
 RestartSec=60
+KillSignal=SIGINT
+SuccessExitStatus=143 SIGTERM
+TimeoutStopSec=30
 Environment=PYTHONUNBUFFERED=1
 AmbientCapabilities=
 CapabilityBoundingSet=

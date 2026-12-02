@@ -11,7 +11,10 @@ from urllib.parse import urljoin, urlparse
 
 import requests
 from urllib3.exceptions import LocationParseError
-from validators.url import url as urlValidator 
+from validators.url import url as urlValidator
+
+# Cap per-response bytes so a single root page cannot exhaust memory (e.g. large PDFs).
+MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 
 
 class Crawler:
@@ -23,7 +26,9 @@ class Crawler:
         self._config = {}
         self._links = []
         self._start_time = None
-        signal.signal(signal.SIGINT, self._signal_sigint_handler)
+        self._shutdown_reason = None
+        signal.signal(signal.SIGINT, self._signal_handler)
+        signal.signal(signal.SIGTERM, self._signal_handler)
 
     class LifecycleManagement(Exception):
         """
@@ -37,21 +42,53 @@ class Crawler:
             super().__init__()
             self.reason = event
 
-    def _signal_sigint_handler(self, sig, frame):
+    def _signal_handler(self, sig, frame):
         # pylint: disable=unused-argument
-        raise self.LifecycleManagement("SIGINT received.")
+        if self._shutdown_reason:
+            return
+        if sig == signal.SIGINT:
+            self._shutdown_reason = "SIGINT received."
+        elif sig == signal.SIGTERM:
+            self._shutdown_reason = "SIGTERM received."
+        else:
+            self._shutdown_reason = "Signal %s received." % sig
+
+    def _raise_if_shutdown(self):
+        if self._shutdown_reason:
+            raise self.LifecycleManagement(self._shutdown_reason)
 
     def _request(self, url):
         """
-        Sends a POST/GET requests using a random user agent
+        Sends a GET using a random user agent, streaming and truncating the body.
         :param url: the url to visit
-        :return: the response Requests object
+        :return: a minimal object with a ``content`` bytes attribute
         """
         random_user_agent = random.choice(self._config["user_agents"])
         headers = {"user-agent": random_user_agent}
 
-        response = requests.get(url, headers=headers, timeout=5)
-        return response
+        chunks = []
+        size = 0
+        truncated = False
+        with requests.get(url, headers=headers, timeout=5, stream=True) as response:
+            response.raise_for_status()
+            for chunk in response.iter_content(chunk_size=65536):
+                if not chunk:
+                    continue
+                remaining = MAX_RESPONSE_BYTES - size
+                if remaining <= 0:
+                    truncated = True
+                    break
+                if len(chunk) > remaining:
+                    chunks.append(chunk[:remaining])
+                    size += remaining
+                    truncated = True
+                    break
+                chunks.append(chunk)
+                size += len(chunk)
+        if truncated:
+            logging.debug(
+                "Response from %s truncated at %d bytes", url, MAX_RESPONSE_BYTES)
+        return type("Response", (), {"content": b"".join(chunks)})()
 
     @staticmethod
     def _normalize_link(link, root_url):
@@ -148,14 +185,16 @@ class Crawler:
             # or we have reached the max depth
             return
 
+        self._raise_if_shutdown()
         if self._is_timeout_reached():
             raise self.LifecycleManagement("Timeout reached.")
 
         random_link = random.choice(self._links)
-        
+
         # sleep for a random amount of time
         time.sleep(random.randrange(self._config["min_sleep"],
                                     self._config["max_sleep"]))
+        self._raise_if_shutdown()
         
         try:
             logging.info("Visiting %s", random_link)
@@ -171,7 +210,8 @@ class Crawler:
                 # remove the dead-end link from our list
                 self._remove_and_blacklist(random_link)
 
-        except (requests.exceptions.RequestException, UnicodeDecodeError):
+        except (requests.exceptions.RequestException, UnicodeDecodeError,
+                MemoryError):
             logging.debug("Exception on URL: %s, ", random_link +
                           " removing from list and trying again!")
             self._remove_and_blacklist(random_link)
@@ -232,12 +272,19 @@ class Crawler:
         self._start_time = datetime.datetime.now()
 
         while True:
+            self._raise_if_shutdown()
+            if self._is_timeout_reached():
+                raise self.LifecycleManagement("Timeout reached.")
+
             url = random.choice(self._config["root_urls"])
             try:
                 body = self._request(url).content
                 self._links = self._extract_urls(body, url)
                 logging.debug("found %d links", len(self._links))
                 self._browse_from_links()
+
+                if self._is_timeout_reached():
+                    raise self.LifecycleManagement("Timeout reached.")
 
             except UnicodeDecodeError:
                 logging.warning("Error decoding root url: %s", url)
