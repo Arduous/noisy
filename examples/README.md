@@ -11,22 +11,34 @@ $ docker-compose up --scale noisy=<number-of-containers>
 
 ## Set noisy to run automatically via systemd
 
-You can use systemd to start noisy.py automatically on every boot. The provided
-example service assumes that you have the script copied to /opt/noisy and that
-noisy.py and config.json are readable by the 'noisy' user. You can change these
-values to suit your needs.
+You can use systemd to start `noisy.py` on boot. The example unit runs as the
+`noisy` system user from `/opt/noisy`, using a virtualenv with pinned deps from
+`requirements.txt` (Python **3.11+**).
 
-To configure the service:
-```
-$ sudo cp examples/systemd/noisy.service /etc/systemd/system
-$ sudo systemctl daemon-reload
-$ sudo systemctl enable noisy && sudo systemctl start noisy
+Prepare the install directory (from the repo root):
+
+```bash
+sudo bash examples/systemd/setup-install-dir.sh
 ```
 
-You can view the script's output by running:
+Install and start the unit:
+
+```bash
+sudo cp examples/systemd/noisy.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now noisy.service
 ```
-$ journalctl -f -n noisy
+
+Check status and logs:
+
+```bash
+systemctl status noisy.service
+journalctl -u noisy.service -f
 ```
+
+The unit uses `Restart=on-failure` and common systemd sandbox options
+(network only, restricted privileges). Adjust paths or hardening in
+`examples/systemd/noisy.service` if your layout differs.
 
 ## Bulk update root urls
 

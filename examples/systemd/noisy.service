@@ -1,10 +1,32 @@
 [Unit]
 Description=Simple random DNS, HTTP/S internet traffic noise generator
+After=network-online.target
+Wants=network-online.target
 
 [Service]
+Type=simple
 User=noisy
+Group=noisy
 WorkingDirectory=/opt/noisy
-ExecStart=/usr/bin/python /opt/noisy/noisy.py --config /opt/noisy/config.json
+ExecStart=/opt/noisy/.venv/bin/python /opt/noisy/noisy.py --config /opt/noisy/config.json
+Restart=on-failure
+RestartSec=60
+Environment=PYTHONUNBUFFERED=1
+AmbientCapabilities=
+CapabilityBoundingSet=
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=true
+LockPersonality=true
+RestrictSUIDSGID=true
+ProtectProc=invisible
+ProtectClock=true
 
 [Install]
 WantedBy=multi-user.target
