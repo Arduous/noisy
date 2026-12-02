@@ -1,12 +1,14 @@
 # -*- coding: utf-8 -*-
 import argparse
 import datetime
+import html
+import ipaddress
 import json
 import logging
 import random
-import re
 import signal
 import time
+from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
 
 import requests
@@ -15,6 +17,19 @@ from validators.url import url as urlValidator
 
 # Cap per-response bytes so a single root page cannot exhaust memory (e.g. large PDFs).
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+
+
+class _AnchorParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.hrefs = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "a":
+            return
+        for name, value in attrs:
+            if name == "href" and value and not value.startswith("#"):
+                self.hrefs.append(html.unescape(value.strip()))
 
 
 class Crawler:
@@ -139,7 +154,33 @@ class Crawler:
         :return: boolean of whether or not the url should be accepted and
         potentially visited
         """
-        return url and urlValidator(url) and not self._is_blacklisted(url)
+        return (url and urlValidator(url) and not self._is_blacklisted(url)
+                and self._is_safe_destination(url))
+
+    @staticmethod
+    def _is_safe_destination(url):
+        """
+        Reject non-HTTP(S) schemes and obvious local / metadata targets.
+        Public sites off the current host remain allowed (intentional noise).
+        """
+        parsed = urlparse(url)
+        if parsed.scheme not in ("http", "https"):
+            return False
+        host = parsed.hostname
+        if not host:
+            return False
+        lowered = host.lower()
+        if lowered in ("localhost", "metadata.google.internal",
+                       "metadata.google"):
+            return False
+        if lowered.endswith(".local") or lowered.endswith(".internal"):
+            return False
+        try:
+            addr = ipaddress.ip_address(host.strip("[]"))
+            return not (addr.is_private or addr.is_loopback or addr.is_link_local
+                        or addr.is_reserved or addr.is_multicast)
+        except ValueError:
+            return True
 
     def _extract_urls(self, body, root_url):
         """
@@ -149,11 +190,18 @@ class Crawler:
         :param root_url: the root URL of the given body
         :return: list of extracted links
         """
-        # ignore links starting with #, no point in re-visiting the same page
-        pattern = r"href=[\"'](?!#)(.*?)[\"'].*?"
-        urls = re.findall(pattern, str(body))
+        if isinstance(body, bytes):
+            text = body.decode("utf-8", errors="replace")
+        else:
+            text = str(body)
 
-        normalize_urls = [self._normalize_link(url, root_url) for url in urls]
+        parser = _AnchorParser()
+        parser.feed(text)
+        parser.close()
+
+        normalize_urls = [
+            self._normalize_link(href, root_url) for href in parser.hrefs
+        ]
         filtered_urls = list(filter(self._should_accept_url, normalize_urls))
 
         return filtered_urls
@@ -271,42 +319,44 @@ class Crawler:
         """
         self._start_time = datetime.datetime.now()
 
-        while True:
-            self._raise_if_shutdown()
-            if self._is_timeout_reached():
-                raise self.LifecycleManagement("Timeout reached.")
-
-            url = random.choice(self._config["root_urls"])
-            try:
-                body = self._request(url).content
-                self._links = self._extract_urls(body, url)
-                logging.debug("found %d links", len(self._links))
-                self._browse_from_links()
-
+        try:
+            while True:
+                self._raise_if_shutdown()
                 if self._is_timeout_reached():
                     raise self.LifecycleManagement("Timeout reached.")
 
-            except UnicodeDecodeError:
-                logging.warning("Error decoding root url: %s", url)
-                self._remove_and_blacklist(url)
+                url = random.choice(self._config["root_urls"])
+                try:
+                    body = self._request(url).content
+                    self._links = self._extract_urls(body, url)
+                    logging.debug("found %d links", len(self._links))
+                    self._browse_from_links()
 
-            except requests.exceptions.RequestException:
-                logging.warning("Error connecting to root url: %s", url)
+                    if self._is_timeout_reached():
+                        raise self.LifecycleManagement("Timeout reached.")
 
-            except MemoryError:
-                logging.warning("Error: content at url: %s ", url +
-                                "is exhausting the memory")
+                except UnicodeDecodeError:
+                    logging.warning("Error decoding root url: %s", url)
+                    self._remove_and_blacklist(url)
 
-            except LocationParseError:
-                logging.warning("Error encountered during parsing of: %s", url)
+                except requests.exceptions.RequestException:
+                    logging.warning("Error connecting to root url: %s", url)
 
-            except self.LifecycleManagement as e:
-                logging.info("Exiting with reason: %s", e.reason)
-                return
+                except MemoryError:
+                    logging.warning("Error: content at url: %s ", url +
+                                    "is exhausting the memory")
 
-            except Exception:
-                logging.error("Unrecoverable encountered at url: %s", url)
-                raise
+                except LocationParseError:
+                    logging.warning("Error encountered during parsing of: %s", url)
+
+                except self.LifecycleManagement:
+                    raise
+
+                except Exception:
+                    logging.error("Unrecoverable encountered at url: %s", url)
+                    raise
+        except self.LifecycleManagement as e:
+            logging.info("Exiting with reason: %s", e.reason)
 
 
 def main():
@@ -317,16 +367,18 @@ def main():
                         type=str, help='config file')
     parser.add_argument('--timeout', metavar='-t', required=False, type=int,
                         help='how many seconds the crawler should be running',
-                        default=False)
+                        default=None)
     args = parser.parse_args()
 
-    level = getattr(logging, args.log.upper())
-    logging.basicConfig(level=level)
+    log_name = args.log.upper()
+    if not hasattr(logging, log_name):
+        parser.error("invalid logging level: %s" % args.log)
+    logging.basicConfig(level=getattr(logging, log_name))
 
     crawler = Crawler()
     crawler.load_config_file(args.config)
 
-    if args.timeout:
+    if args.timeout is not None:
         crawler.set_option("timeout", args.timeout)
 
     crawler.crawl()

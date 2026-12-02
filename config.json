@@ -49,6 +49,18 @@
         "zendesk",
         "clickserve",
         ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".webp",
+        ".svg",
+        ".pdf",
+        ".zip",
+        ".mp4",
+        ".webm",
+        ".woff",
+        ".woff2",
+        ".ttf",
         ".iso"
     ],
     "user_agents": [
