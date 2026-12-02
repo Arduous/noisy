@@ -18,6 +18,27 @@ from validators.url import url as urlValidator
 # Cap per-response bytes so a single root page cannot exhaust memory (e.g. large PDFs).
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 
+# Keys whose values are merged by concatenation when loading multiple configs.
+_MERGE_LIST_KEYS = frozenset({"root_urls", "blacklisted_urls", "user_agents"})
+
+
+def _merge_config_dicts(base, overlay):
+    """Merge overlay into base; list keys are extended in file order."""
+    merged = dict(base)
+    for key, value in overlay.items():
+        if (key in _MERGE_LIST_KEYS
+                and key in merged
+                and isinstance(merged[key], list)
+                and isinstance(value, list)):
+            seen = set(merged[key])
+            for item in value:
+                if item not in seen:
+                    merged[key].append(item)
+                    seen.add(item)
+        else:
+            merged[key] = value
+    return merged
+
 
 class _AnchorParser(HTMLParser):
     def __init__(self):
@@ -266,16 +287,17 @@ class Crawler:
 
         self._browse_from_links(depth + 1)
 
-    def load_config_file(self, file_path):
+    def load_config_files(self, file_paths):
         """
-        Loads and decodes a JSON config file, sets the config of the crawler
-        instance to the loaded one
-        :param file_path: path of the config file
-        :return:
+        Load one or more JSON config files and merge them in order.
+        List fields (root_urls, blacklisted_urls, user_agents) are combined;
+        other keys are overwritten by later files.
         """
-        with open(file_path, "r") as config_file:
-            config = json.load(config_file)
-            self.set_config(config)
+        config = {}
+        for file_path in file_paths:
+            with open(file_path, "r", encoding="utf-8") as config_file:
+                config = _merge_config_dicts(config, json.load(config_file))
+        self.set_config(config)
 
     def set_config(self, config):
         """
@@ -341,6 +363,9 @@ class Crawler:
 
                 except requests.exceptions.RequestException:
                     logging.warning("Error connecting to root url: %s", url)
+                    time.sleep(random.randrange(
+                        self._config["min_sleep"],
+                        self._config["max_sleep"]))
 
                 except MemoryError:
                     logging.warning("Error: content at url: %s ", url +
@@ -363,8 +388,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--log', metavar='-l', type=str,
                         help='logging level', default='info')
-    parser.add_argument('--config', metavar='-c', required=True,
-                        type=str, help='config file')
+    parser.add_argument(
+        '--config', metavar='-c', required=True, type=str,
+        help='config file (repeat for multiple files merged in order)',
+        action='append')
     parser.add_argument('--timeout', metavar='-t', required=False, type=int,
                         help='how many seconds the crawler should be running',
                         default=None)
@@ -376,7 +403,7 @@ def main():
     logging.basicConfig(level=getattr(logging, log_name))
 
     crawler = Crawler()
-    crawler.load_config_file(args.config)
+    crawler.load_config_files(args.config)
 
     if args.timeout is not None:
         crawler.set_option("timeout", args.timeout)

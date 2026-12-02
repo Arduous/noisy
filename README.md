@@ -49,7 +49,7 @@ usage: noisy.py [-h] [--log -l] --config -c [--timeout -t]
 options:
   -h, --help    show this help message and exit
   --log -l      logging level
-  --config -c   config file
+  --config -c   config file (repeatable; merged in order)
   --timeout -t  for how long the crawler should be running, in seconds
 ```
 Only the config file argument is required.

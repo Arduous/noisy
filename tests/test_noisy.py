@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
+import json
 import tempfile
 import unittest
 from unittest import mock
 
-from noisy import Crawler, MAX_RESPONSE_BYTES
+from noisy import Crawler, MAX_RESPONSE_BYTES, _merge_config_dicts
 
 
 class CrawlerTests(unittest.TestCase):
@@ -39,6 +40,36 @@ class CrawlerTests(unittest.TestCase):
     def test_timeout_zero_is_immediate(self):
         self.crawler._start_time = __import__("datetime").datetime.now()
         self.assertTrue(self.crawler._is_timeout_reached())
+
+    def test_merge_config_lists(self):
+        base = {"root_urls": ["https://a"], "min_sleep": 1}
+        overlay = {"root_urls": ["https://b", "https://a"], "min_sleep": 2}
+        merged = _merge_config_dicts(base, overlay)
+        self.assertEqual(merged["root_urls"], ["https://a", "https://b"])
+        self.assertEqual(merged["min_sleep"], 2)
+
+    def test_load_config_files_from_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            one = f"{tmp}/one.json"
+            two = f"{tmp}/two.json"
+            with open(one, "w", encoding="utf-8") as fh:
+                json.dump({
+                    "user_agents": ["a"],
+                    "blacklisted_urls": [],
+                    "root_urls": ["https://one.test"],
+                    "min_sleep": 0,
+                    "max_sleep": 1,
+                    "max_depth": 1,
+                    "timeout": False,
+                }, fh)
+            with open(two, "w", encoding="utf-8") as fh:
+                json.dump({
+                    "root_urls": ["https://two.test"],
+                }, fh)
+            self.crawler.load_config_files([one, two])
+        self.assertEqual(
+            self.crawler._config["root_urls"],
+            ["https://one.test", "https://two.test"])
 
     def test_response_bytes_capped(self):
         chunks = [b"x" * 65536 for _ in range(40)]
